@@ -1,0 +1,2 @@
+This paragraph is typed deterministically for editor demo workflows.
+It is intended for testing selections, saves, and repeatable automation.

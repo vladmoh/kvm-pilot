@@ -1,0 +1,16 @@
+{
+  "detected_language": "python",
+  "confidence": 0.31,
+  "inferred_file_type": ".py",
+  "coding_style_notes": ["small helper functions"],
+  "visible_context_summary": "Visible code appears to be a Python helper module.",
+  "suggested_filename": "uncertain_template.py",
+  "generation_rationale": "Low confidence example fixture.",
+  "generated_template": "",
+  "insertion_strategy": {
+    "mode": "append_here",
+    "preferred_actions": ["no_op"]
+  },
+  "optional_follow_up_actions": [],
+  "warnings": ["Low confidence"]
+}

@@ -1,0 +1,14 @@
+from pathlib import Path
+
+
+def {{ method_name }}({{ field_name }}: Path) -> list[str]:
+    return {{ field_name }}.read_text(encoding="utf-8").splitlines()
+
+
+def main() -> None:
+    rows = {{ method_name }}(Path("sample.txt"))
+    print(len(rows))
+
+
+if __name__ == "__main__":
+    main()

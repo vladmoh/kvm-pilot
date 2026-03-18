@@ -1,0 +1,15 @@
+package {{ package_name }};
+
+import java.util.List;
+
+public class {{ class_name }} {
+    private final String {{ field_name }};
+
+    public {{ class_name }}(String {{ field_name }}) {
+        this.{{ field_name }} = {{ field_name }};
+    }
+
+    public List<String> {{ method_name }}() {
+        return List.of(this.{{ field_name }}, "ready");
+    }
+}

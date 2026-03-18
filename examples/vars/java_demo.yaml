@@ -1,0 +1,4 @@
+package_name: demo.editor
+class_name: DemoService
+method_name: loadItems
+field_name: sourceName

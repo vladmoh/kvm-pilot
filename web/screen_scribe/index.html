@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Screen Scribe</title>
+  <link rel="stylesheet" href="./screen-scribe.css">
+</head>
+<body>
+  <div class="page">
+    <aside id="run-banner" class="run-banner" hidden>
+      <strong>RUNNING</strong>
+      <span id="run-banner-text">Screen Scribe is active.</span>
+    </aside>
+    <header class="hero">
+      <div>
+        <p class="eyebrow">GLKVM Companion</p>
+        <h1>Screen Scribe</h1>
+        <p class="lede">
+          Capture the visible editor, optionally generate a template with OpenAI, and type it into the remote host
+          using the current KVMD session.
+        </p>
+      </div>
+      <div class="hero-actions">
+        <button id="save-settings" class="button button-primary" type="button">Save Settings</button>
+        <button id="load-settings" class="button" type="button">Reload Saved Settings</button>
+      </div>
+    </header>
+
+    <main class="layout">
+      <section class="panel">
+        <h2>Configuration</h2>
+        <div class="grid">
+          <label><span>OpenAI API Key</span><input id="openai-api-key" type="password" autocomplete="off" placeholder="sk-..." /></label>
+          <label><span>OpenAI Model</span><input id="openai-model" type="text" value="gpt-4.1-mini" /></label>
+          <label>
+            <span>Mode</span>
+            <select id="preferred-mode">
+              <option value="auto">Auto</option>
+              <option value="new-file">New File</option>
+              <option value="blank-area">Blank Area</option>
+              <option value="replace-selection">Replace Selection</option>
+              <option value="append">Append</option>
+            </select>
+          </label>
+          <label><span>Words Per Minute</span><input id="words-per-minute" type="number" min="1" value="80" /></label>
+          <label><span>Typing Delay (ms)</span><input id="typing-delay-ms" type="number" min="0" value="4" /></label>
+          <label><span>Post Action Delay (ms)</span><input id="post-action-delay-ms" type="number" min="0" value="75" /></label>
+          <label><span>Max Characters</span><input id="max-chars" type="number" min="1" value="4000" /></label>
+          <label><span>Confidence Threshold</span><input id="confidence-threshold" type="number" min="0" max="1" step="0.01" value="0.80" /></label>
+          <label><span>Suggested Filename</span><input id="suggested-filename" type="text" placeholder="Optional override" /></label>
+        </div>
+      </section>
+
+      <section class="panel">
+        <h2>Template Override</h2>
+        <p class="hint">
+          Generate content from the current screen capture, or paste your own template here. Run becomes available only
+          when this textarea contains text to type.
+        </p>
+        <div class="actions">
+          <button id="generate-template" class="button" type="button">Generate From Current Screen</button>
+        </div>
+        <textarea id="template-override" class="editor" spellcheck="false" placeholder="Paste a kvm-pilot template here, or leave empty to use Screen Scribe generation."></textarea>
+      </section>
+
+      <section class="panel">
+        <h2>Actions</h2>
+        <div class="actions">
+          <button id="test-kvmd" class="button" type="button">Test KVMD Session</button>
+          <button id="test-openai" class="button" type="button">Test OpenAI Key</button>
+          <button id="capture-only" class="button" type="button">Capture Snapshot</button>
+          <button id="analyze-only" class="button" type="button">Preview Current Template</button>
+          <button id="run-workflow" class="button button-primary" type="button">Run Screen Scribe</button>
+          <button id="stop-workflow" class="button" type="button">Stop Script</button>
+        </div>
+      </section>
+
+      <section class="panel split">
+        <div>
+          <h2>Status</h2>
+          <pre id="status-log" class="output"></pre>
+        </div>
+        <div>
+          <h2>Preview</h2>
+          <textarea id="generated-template" class="editor" spellcheck="false" readonly></textarea>
+        </div>
+      </section>
+
+      <section class="panel">
+        <h2>Structured Result</h2>
+        <pre id="result-json" class="output"></pre>
+      </section>
+    </main>
+  </div>
+
+  <script src="./screen-scribe.js"></script>
+</body>
+</html>

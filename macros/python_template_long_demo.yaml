@@ -1,0 +1,34 @@
+name: python_template_long_demo
+defaults:
+  chars_per_minute: 220
+  jitter_pct: 0
+steps:
+  - action: type_template
+    path: templates/python/class_demo.py.j2
+    vars_file: examples/vars/python_demo.yaml
+  - action: wait
+    ms: 500
+  - action: save_file
+  - action: key
+    key: Enter
+  - action: key
+    key: Enter
+  - action: type_template
+    path: templates/python/function_demo.py.j2
+    vars:
+      method_name: summarize_rows
+      field_name: input_path
+  - action: wait
+    ms: 500
+  - action: type_template
+    path: templates/text/comments.txt
+  - action: wait
+    ms: 500
+  - action: save_file
+  - action: key_sequence
+    keys: [ArrowUp, ArrowUp, Home]
+  - action: select_with_shift
+    keys: [ArrowRight, ArrowRight, ArrowRight, ArrowRight]
+  - action: replace_selection
+    text: main
+  - action: save_file

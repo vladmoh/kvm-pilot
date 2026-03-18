@@ -1,0 +1,34 @@
+[build-system]
+requires = ["setuptools>=69", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "kvm-pilot"
+version = "0.1.0"
+description = "Phase 1 macro runner for KVMD-compatible KVM devices"
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "Jinja2>=3.1.0",
+    "PyYAML>=6.0",
+    "requests>=2.31.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0.0",
+]
+
+[project.scripts]
+kvm-pilot = "kvm_pilot.main:main"
+screen-scribe = "screen_scribe.cli:main"
+
+[tool.setuptools]
+package-dir = {"" = "src"}
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]

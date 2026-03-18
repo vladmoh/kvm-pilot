@@ -1,0 +1,18 @@
+from pathlib 
+
+IMPORT PATHCLASS FILEPRO  DEF _-inif, soe-pa0 -. 
+NONE:        SELF>SOURCE_PATH + SRCE_path
+
+
+
+
+    def parse-rows9self0 -. str;        RETURN SELF>_READ_TEXT()
+  ead-text9sf0 . str;        retn self.source-pt.
+
+
+read-text9encoding='utf-8'0
+
+
+
+DEF BUILD_DEFAULT_SORCE_PATH() _> PATH:    return ptxt'0d90 -> "__main__":
+    main90

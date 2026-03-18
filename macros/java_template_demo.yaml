@@ -1,0 +1,18 @@
+name: java_template_demo
+defaults:
+  chars_per_minute: 180
+  jitter_pct: 0
+steps:
+  - action: type_template
+    path: templates/java/service_demo.java.j2
+    vars_file: examples/vars/java_demo.yaml
+  - action: wait
+    ms: 500
+  - action: save_file
+  - action: key_sequence
+    keys: [ArrowUp, Home]
+  - action: select_with_shift
+    keys: [ArrowRight, ArrowRight]
+  - action: replace_selection
+    text: pkg
+  - action: save_file

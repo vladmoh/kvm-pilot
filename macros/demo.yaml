@@ -1,0 +1,15 @@
+actions:
+  - action: shortcut
+    keys: [ControlLeft, AltLeft, KeyT]
+  - action: wait
+    seconds: 1
+  - action: type_file
+    path: ../input/demo.txt
+  - action: wait
+    seconds: 0.5
+  - action: key
+    key: Enter
+  - action: idle_mouse
+    duration: 2
+    interval: 0.5
+    distance: 1

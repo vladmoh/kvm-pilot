@@ -1,0 +1,23 @@
+"""{{ module_name }} module."""
+
+from pathlib import Path
+
+
+class {{ class_name }}:
+    def __init__(self, {{ field_name }}: Path) -> None:
+        self.{{ field_name }} = {{ field_name }}
+
+    def {{ method_name }}(self) -> str:
+        return self._read_text()
+
+    def _read_text(self) -> str:
+        return self.{{ field_name }}.read_text(encoding="utf-8")
+
+
+def build_default_{{ field_name }}() -> Path:
+    return Path("sample.txt")
+
+
+if __name__ == "__main__":
+    instance = {{ class_name }}(build_default_{{ field_name }}())
+    print(instance.{{ method_name }}())

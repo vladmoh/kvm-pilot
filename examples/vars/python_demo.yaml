@@ -1,0 +1,4 @@
+module_name: file_processor
+class_name: FileProcessor
+method_name: parse_rows
+field_name: source_path
