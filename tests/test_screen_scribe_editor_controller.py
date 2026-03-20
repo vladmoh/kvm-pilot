@@ -13,20 +13,25 @@ class FakeTypingEngine:
             {"send_mouse_relative": lambda self, dx, dy: None},
         )()
 
-    def send_shortcut(self, keys):
+    def send_shortcut(self, keys, **kwargs):
         self.shortcuts.append(keys)
+        return True
 
-    def send_key_sequence(self, sequence):
+    def send_key_sequence(self, sequence, **kwargs):
         self.sequences.append(sequence)
+        return True
 
-    def type_text_chunked(self, text):
+    def type_text_chunked(self, text, **kwargs):
         self.typed.append(text)
+        return True
 
-    def press_key(self, key):
+    def press_key(self, key, **kwargs):
         self.key_events.append(("press", key))
+        return True
 
-    def release_key(self, key):
+    def release_key(self, key, **kwargs):
         self.key_events.append(("release", key))
+        return True
 
 
 def test_editor_controller_open_and_save():

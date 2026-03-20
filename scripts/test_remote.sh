@@ -1,7 +1,8 @@
 #!/bin/sh
 set -eu
 
-REMOTE_HOST="root@192.168.1.116"
+KVM_HOST="${KVM_HOST:-192.168.68.62}"
+REMOTE_HOST="root@${KVM_HOST}"
 REMOTE_DIR="/opt/kvm-pilot"
 
 log() {

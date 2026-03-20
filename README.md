@@ -118,7 +118,8 @@ sh scripts/test_remote.sh
 For a remote `screen-scribe` run over SSH after deployment:
 
 ```bash
-ssh root@192.168.1.116
+export KVM_HOST='192.168.68.62'
+ssh "root@${KVM_HOST}"
 cd /opt/kvm-pilot
 . .venv/bin/activate
 export PYTHONPATH=src
@@ -197,7 +198,7 @@ That script:
 Open the standard admin console:
 
 ```text
-https://192.168.1.116/#/
+https://${KVM_HOST}/#/
 ```
 
 Then use the floating `Screen Scribe` launcher. The companion page runs in the authenticated browser session and calls the existing KVMD HID and snapshot APIs directly.
@@ -245,5 +246,46 @@ pytest tests/test_screen_scribe_typing_engine.py -q
 Run the same large template on the KVM from Git Bash:
 
 ```bash
-cat input/benchmark_large_template.py | ssh root@192.168.1.116 "cd /opt/kvm-pilot && . .venv/bin/activate && export PYTHONPATH=src && export KVMD_BASE_URL='https://127.0.0.1' && export KVMD_USERNAME='admin' && export KVMD_PASSWORD='$KVMD_PASSWORD' && export KVMD_VERIFY_TLS='false' && export KVMD_KEYMAP='en-us' && export SCREEN_SCRIBE_WORDS_PER_MINUTE='80' && export SCREEN_SCRIBE_TYPING_DELAY_MS='4' && python3 scripts/run_screen_scribe_template.py - --countdown 0 --alt-tab"
+cat input/benchmark_large_template.py | ssh "root@${KVM_HOST}" "cd /opt/kvm-pilot && . .venv/bin/activate && export PYTHONPATH=src && export KVMD_BASE_URL='https://127.0.0.1' && export KVMD_USERNAME='admin' && export KVMD_PASSWORD='$KVMD_PASSWORD' && export KVMD_VERIFY_TLS='false' && export KVMD_KEYMAP='en-us' && export SCREEN_SCRIBE_WORDS_PER_MINUTE='80' && export SCREEN_SCRIBE_TYPING_DELAY_MS='4' && python3 scripts/run_screen_scribe_template.py - --countdown 0 --alt-tab"
 ```
+
+## Hover Scanner
+
+`hover_scanner` is a local KVMD hover-discovery tool. It moves the mouse over a configurable grid, captures snapshots, diffs them with Pillow, and saves discoveries when the visible UI changes enough to suggest a hover tooltip or other hidden element.
+
+Core pieces:
+
+- [src/hover_scanner/kvmd_client.py](C:\Users\taa32\kvm-pilot\src\hover_scanner\kvmd_client.py)
+- [src/hover_scanner/image_diff.py](C:\Users\taa32\kvm-pilot\src\hover_scanner\image_diff.py)
+- [src/hover_scanner/scanner.py](C:\Users\taa32\kvm-pilot\src\hover_scanner\scanner.py)
+- [src/hover_scanner/control_server.py](C:\Users\taa32\kvm-pilot\src\hover_scanner\control_server.py)
+- [web/hover_scanner/index.html](C:\Users\taa32\kvm-pilot\web\hover_scanner\index.html)
+
+Run locally once:
+
+```bash
+hover-scanner scan-once
+```
+
+Run the lightweight control API:
+
+```bash
+hover-scanner-control
+```
+
+Install the Hover Scanner admin page and controller on the KVM:
+
+```bash
+sh scripts/deploy.sh
+sh scripts/install_hover_scanner_admin.sh
+```
+
+The KVM-side controller API exposes:
+
+- `GET /api/hover-scanner/process`
+- `GET /api/hover-scanner/health`
+- `GET /api/hover-scanner/status`
+- `GET /api/hover-scanner/settings`
+- `PUT /api/hover-scanner/settings`
+- `POST /api/hover-scanner/start`
+- `POST /api/hover-scanner/stop`

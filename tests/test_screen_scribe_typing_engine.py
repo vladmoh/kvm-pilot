@@ -21,7 +21,7 @@ class FakeClient:
         self.reset_called = True
 
 
-def test_typing_engine_uses_hybrid_segments_and_normalizes_line_endings():
+def test_typing_engine_types_one_character_at_a_time_and_normalizes_line_endings():
     client = FakeClient()
     engine = TypingEngine(
         kvmd_client=client,
@@ -35,8 +35,8 @@ def test_typing_engine_uses_hybrid_segments_and_normalizes_line_endings():
 
     engine.type_text_chunked("a\r\nbcd")
 
-    assert [call[0] for call in client.print_calls] == ["a", "\n", "bcd"]
-    assert [call[2] for call in client.print_calls] == [1, 1, 3]
+    assert [call[0] for call in client.print_calls] == ["a", "\n", "b", "c", "d"]
+    assert [call[2] for call in client.print_calls] == [1, 1, 1, 1, 1]
 
 
 def test_typing_engine_releases_modifiers_on_reset():
@@ -54,7 +54,7 @@ def test_typing_engine_releases_modifiers_on_reset():
     assert client.reset_called is True
 
 
-def test_typing_engine_uses_word_based_delay():
+def test_typing_engine_uses_character_based_delay():
     client = FakeClient()
     slept = []
     engine = TypingEngine(
@@ -69,12 +69,73 @@ def test_typing_engine_uses_word_based_delay():
 
     engine.type_text_chunked("hello world")
 
-    assert [call[0] for call in client.print_calls] == ["hello world"]
-    assert len(slept) == 1
-    assert slept[0] == pytest.approx(1.898, abs=0.02)
+    assert [call[0] for call in client.print_calls] == list("hello world")
+    assert len(slept) == len("hello world")
+    assert slept[0] == pytest.approx(0.175, abs=0.001)
 
 
-def test_typing_engine_chunks_long_lines_without_symbol_splitting():
+def test_typing_engine_slows_uppercase_and_shift_characters_more_than_lowercase():
+    client = FakeClient()
+    slept = []
+    engine = TypingEngine(
+        kvmd_client=client,
+        settings=ScreenScribeSettings(
+            screen_scribe_typing_delay_ms=0,
+            screen_scribe_words_per_minute=60,
+        ),
+        sleep_func=slept.append,
+        random_func=lambda: 0.5,
+    )
+
+    engine.type_text_chunked("aA!")
+
+    assert slept[0] == pytest.approx(0.15, abs=0.001)
+    assert slept[1] == pytest.approx(0.27, abs=0.001)
+    assert slept[2] == pytest.approx(0.29, abs=0.001)
+
+
+def test_typing_engine_adds_much_longer_pause_for_spaces():
+    client = FakeClient()
+    slept = []
+    engine = TypingEngine(
+        kvmd_client=client,
+        settings=ScreenScribeSettings(
+            screen_scribe_typing_delay_ms=0,
+            screen_scribe_words_per_minute=60,
+        ),
+        sleep_func=slept.append,
+        random_func=lambda: 0.5,
+    )
+
+    engine.type_text_chunked("a b")
+
+    assert slept[0] == pytest.approx(0.15, abs=0.001)
+    assert slept[1] == pytest.approx(1.3, abs=0.001)
+    assert slept[2] == pytest.approx(0.15, abs=0.001)
+
+
+def test_typing_engine_only_slows_the_first_space_in_a_run():
+    client = FakeClient()
+    slept = []
+    engine = TypingEngine(
+        kvmd_client=client,
+        settings=ScreenScribeSettings(
+            screen_scribe_typing_delay_ms=0,
+            screen_scribe_words_per_minute=60,
+        ),
+        sleep_func=slept.append,
+        random_func=lambda: 0.5,
+    )
+
+    engine.type_text_chunked("a  b")
+
+    assert slept[0] == pytest.approx(0.15, abs=0.001)
+    assert slept[1] == pytest.approx(1.3, abs=0.001)
+    assert slept[2] == pytest.approx(0.15, abs=0.001)
+    assert slept[3] == pytest.approx(0.15, abs=0.001)
+
+
+def test_typing_engine_types_symbols_as_individual_characters():
     client = FakeClient()
     engine = TypingEngine(
         kvmd_client=client,
@@ -88,10 +149,10 @@ def test_typing_engine_chunks_long_lines_without_symbol_splitting():
 
     engine.type_text_chunked("None -> ok()")
 
-    assert [call[0] for call in client.print_calls] == ["None -> ", "ok()"]
+    assert [call[0] for call in client.print_calls] == list("None -> ok()")
 
 
-def test_typing_engine_large_template_meets_80_wpm_target():
+def test_typing_engine_large_template_uses_deterministic_character_pacing():
     client = FakeClient()
     slept = []
     template = Path("input/benchmark_large_template.py").read_text(encoding="utf-8")
@@ -108,9 +169,7 @@ def test_typing_engine_large_template_meets_80_wpm_target():
 
     engine.type_text_chunked(template)
 
-    total_minutes = sum(slept) / 60.0
-    word_count = len(template.split())
-    achieved_wpm = word_count / total_minutes if total_minutes else 0.0
-
     assert len(template) >= 10_000
-    assert achieved_wpm >= 80.0
+    assert len(client.print_calls) == len(template.replace("\r\n", "\n").replace("\r", "\n"))
+    assert min(slept) >= 0.1155
+    assert max(slept) > min(slept)

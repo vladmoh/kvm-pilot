@@ -2,53 +2,59 @@
   "use strict";
 
   const SETTINGS_API_PATH = "/api/screen-scribe/settings";
+  const SCREEN_SCRIBE_API_ROOT = "/api/screen-scribe";
+  const HOVER_API_ROOT = "/api/hover-scanner";
   const RUN_LOCK_KEY = "screen-scribe-admin-run-lock-v1";
   const STOP_KEY = "screen-scribe-admin-stop-v1";
   const LOCK_TTL_MS = 30 * 60 * 1000;
   const EXECUTION_LEAD_TIME_MS = 5000;
+  const HOVER_SCAN_COVERAGE_RATIO = 0.1;
   const LINE_VERIFY_RETRY_DELAY_MS = 1000;
   const SCREEN_SETTLE_DELAY_MS = 700;
   const MAX_LINE_VERIFY_ATTEMPTS = 3;
   const MAX_PRINT_CHUNK_CHARS = 5;
   let activeRunToken = null;
+  let hoverPollTimer = null;
+  let screenScribePollTimer = null;
+  let lastHoverLoggedPhase = null;
+  let lastHoverLoggedScanning = null;
+  let lastScreenScribeLoggedPhase = null;
+  let workflowActionPending = false;
   const DEFAULTS = {
     openaiApiKey: "",
     openaiModel: "gpt-4.1-mini",
-    preferredMode: "auto",
     wordsPerMinute: 80,
-    typingDelayMs: 4,
-    postActionDelayMs: 75,
-    maxChars: 4000,
-    confidenceThreshold: 0.8,
-    suggestedFilename: "",
-    templateOverride: ""
+      typingDelayMs: 4,
+      postActionDelayMs: 75,
+      maxChars: 4000,
+      templateOverride: ""
   };
 
   const elements = {
     openaiApiKey: document.getElementById("openai-api-key"),
     openaiModel: document.getElementById("openai-model"),
-    preferredMode: document.getElementById("preferred-mode"),
     wordsPerMinute: document.getElementById("words-per-minute"),
     typingDelayMs: document.getElementById("typing-delay-ms"),
     postActionDelayMs: document.getElementById("post-action-delay-ms"),
     maxChars: document.getElementById("max-chars"),
-    confidenceThreshold: document.getElementById("confidence-threshold"),
-    suggestedFilename: document.getElementById("suggested-filename"),
     templateOverride: document.getElementById("template-override"),
-    generateTemplate: document.getElementById("generate-template"),
-    generatedTemplate: document.getElementById("generated-template"),
     runBanner: document.getElementById("run-banner"),
     runBannerText: document.getElementById("run-banner-text"),
     statusLog: document.getElementById("status-log"),
     resultJson: document.getElementById("result-json"),
-    saveSettings: document.getElementById("save-settings"),
-    loadSettings: document.getElementById("load-settings"),
-    testKvmd: document.getElementById("test-kvmd"),
-    testOpenAi: document.getElementById("test-openai"),
-    captureOnly: document.getElementById("capture-only"),
-    analyzeOnly: document.getElementById("analyze-only"),
+    saveAllSettings: document.getElementById("save-all-settings"),
     runWorkflow: document.getElementById("run-workflow"),
-    stopWorkflow: document.getElementById("stop-workflow")
+    stopWorkflow: document.getElementById("stop-workflow"),
+    hoverStepSize: document.getElementById("hover-step-size"),
+    hoverMaxPoints: document.getElementById("hover-max-points"),
+    hoverHoverSettleMs: document.getElementById("hover-hover-settle-ms"),
+    hoverMovementSteps: document.getElementById("hover-movement-steps"),
+    hoverMovementStepDelayMs: document.getElementById("hover-movement-step-delay-ms"),
+    hoverMovementJitterPx: document.getElementById("hover-movement-jitter-px"),
+    hoverCursorMaskRadiusPx: document.getElementById("hover-cursor-mask-radius-px"),
+    hoverPixelDiffThreshold: document.getElementById("hover-pixel-diff-threshold"),
+    hoverMinChangedPixels: document.getElementById("hover-min-changed-pixels"),
+    hoverEdgeMarginPx: document.getElementById("hover-edge-margin-px")
   };
 
   function log(message, isError) {
@@ -62,19 +68,9 @@
     elements.resultJson.textContent = JSON.stringify(payload, null, 2);
   }
 
-  function setActionButtonsDisabled(disabled) {
-    [
-      elements.testKvmd,
-      elements.testOpenAi,
-      elements.captureOnly,
-      elements.analyzeOnly,
-      elements.generateTemplate,
-      elements.stopWorkflow,
-      elements.saveSettings,
-      elements.loadSettings
-    ].forEach((element) => {
-      element.disabled = disabled;
-    });
+  function setScreenScribeControlsDisabled(disabled) {
+    elements.saveAllSettings.disabled = disabled;
+    elements.stopWorkflow.disabled = disabled;
     if (disabled) {
       elements.runWorkflow.disabled = true;
     } else {
@@ -90,13 +86,7 @@
   }
 
   function syncTemplateState() {
-    const hasTemplate = Boolean(elements.templateOverride.value.trim());
-    elements.runWorkflow.disabled = !hasTemplate;
-    if (hasTemplate) {
-      elements.generatedTemplate.value = elements.templateOverride.value;
-    } else {
-      elements.generatedTemplate.value = "";
-    }
+    elements.runWorkflow.disabled = !elements.templateOverride.value.trim();
   }
 
   function clamp(value, min, max) {
@@ -107,13 +97,10 @@
     const merged = Object.assign({}, DEFAULTS, settings || {});
     elements.openaiApiKey.value = merged.openaiApiKey || "";
     elements.openaiModel.value = merged.openaiModel;
-    elements.preferredMode.value = merged.preferredMode;
     elements.wordsPerMinute.value = String(merged.wordsPerMinute);
     elements.typingDelayMs.value = String(merged.typingDelayMs);
     elements.postActionDelayMs.value = String(merged.postActionDelayMs);
     elements.maxChars.value = String(merged.maxChars);
-    elements.confidenceThreshold.value = String(merged.confidenceThreshold);
-    elements.suggestedFilename.value = merged.suggestedFilename || "";
     elements.templateOverride.value = merged.templateOverride || "";
   }
 
@@ -121,15 +108,43 @@
     return {
       openaiApiKey: elements.openaiApiKey.value.trim(),
       openaiModel: elements.openaiModel.value.trim() || DEFAULTS.openaiModel,
-      preferredMode: elements.preferredMode.value,
       wordsPerMinute: Math.max(1, Number(elements.wordsPerMinute.value) || DEFAULTS.wordsPerMinute),
       typingDelayMs: Math.max(0, Number(elements.typingDelayMs.value) || DEFAULTS.typingDelayMs),
       postActionDelayMs: Math.max(0, Number(elements.postActionDelayMs.value) || DEFAULTS.postActionDelayMs),
       maxChars: Math.max(1, Number(elements.maxChars.value) || DEFAULTS.maxChars),
-      confidenceThreshold: clamp(Number(elements.confidenceThreshold.value) || DEFAULTS.confidenceThreshold, 0, 1),
-      suggestedFilename: elements.suggestedFilename.value.trim(),
       templateOverride: elements.templateOverride.value
     };
+  }
+
+  function readHoverSettings() {
+    return {
+      step_size: Number(elements.hoverStepSize.value),
+      max_points: Math.max(1, Number(elements.hoverMaxPoints.value) || 10),
+      hover_settle_ms: Number(elements.hoverHoverSettleMs.value),
+      movement_steps: Number(elements.hoverMovementSteps.value),
+      movement_step_delay_ms: Number(elements.hoverMovementStepDelayMs.value),
+      movement_jitter_px: Number(elements.hoverMovementJitterPx.value),
+      cursor_mask_radius_px: Number(elements.hoverCursorMaskRadiusPx.value),
+      pixel_diff_threshold: Number(elements.hoverPixelDiffThreshold.value),
+      min_changed_pixels: Number(elements.hoverMinChangedPixels.value),
+      edge_margin_px: Number(elements.hoverEdgeMarginPx.value)
+    };
+  }
+
+  function applyHoverSettings(settings) {
+    if (!settings) {
+      return;
+    }
+    if (settings.step_size !== undefined) elements.hoverStepSize.value = String(settings.step_size);
+    if (settings.max_points !== undefined) elements.hoverMaxPoints.value = String(Math.max(1, Number(settings.max_points) || 10));
+    if (settings.hover_settle_ms !== undefined) elements.hoverHoverSettleMs.value = String(settings.hover_settle_ms);
+    if (settings.movement_steps !== undefined) elements.hoverMovementSteps.value = String(settings.movement_steps);
+    if (settings.movement_step_delay_ms !== undefined) elements.hoverMovementStepDelayMs.value = String(settings.movement_step_delay_ms);
+    if (settings.movement_jitter_px !== undefined) elements.hoverMovementJitterPx.value = String(settings.movement_jitter_px);
+    if (settings.cursor_mask_radius_px !== undefined) elements.hoverCursorMaskRadiusPx.value = String(settings.cursor_mask_radius_px);
+    if (settings.pixel_diff_threshold !== undefined) elements.hoverPixelDiffThreshold.value = String(settings.pixel_diff_threshold);
+    if (settings.min_changed_pixels !== undefined) elements.hoverMinChangedPixels.value = String(settings.min_changed_pixels);
+    if (settings.edge_margin_px !== undefined) elements.hoverEdgeMarginPx.value = String(settings.edge_margin_px);
   }
 
   async function saveSettings() {
@@ -143,7 +158,126 @@
       const text = await response.text().catch(() => "");
       throw new Error(`Failed to save settings on the KVM: ${response.status} ${text}`.trim());
     }
-    log("Saved settings on the KVM.");
+  }
+
+  async function hoverApiRequest(path, options) {
+    const response = await fetch(`${HOVER_API_ROOT}${path}`, Object.assign({ credentials: "same-origin" }, options || {}));
+    if (!response.ok) {
+      const text = await response.text().catch(() => "");
+      throw new Error(`${response.status} ${text}`.trim());
+    }
+    return response.json();
+  }
+
+  async function screenScribeApiRequest(path, options) {
+    const response = await fetch(`${SCREEN_SCRIBE_API_ROOT}${path}`, Object.assign({ credentials: "same-origin" }, options || {}));
+    if (!response.ok) {
+      const text = await response.text().catch(() => "");
+      throw new Error(`${response.status} ${text}`.trim());
+    }
+    return response.json();
+  }
+
+  async function loadHoverSettings() {
+    const payload = await hoverApiRequest("/settings");
+    applyHoverSettings(payload.result);
+    setResult(payload);
+  }
+
+  async function saveHoverSettings() {
+    const payload = await hoverApiRequest("/settings", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(readHoverSettings())
+    });
+    setResult(payload);
+  }
+
+  async function saveAllSettings() {
+    await Promise.all([saveSettings(), saveHoverSettings()]);
+    log("Saved Screen Scribe and Hover Scanner settings.");
+  }
+
+  async function refreshHoverStatus(options) {
+    const payload = await hoverApiRequest("/status");
+    const result = payload.result || {};
+    const phase = result.current_status && result.current_status.phase ? result.current_status.phase : "unknown";
+    const scanning = Boolean(result.scanning);
+    if (phase !== "idle" || scanning || phase === "error") {
+      if (phase !== lastHoverLoggedPhase || scanning !== lastHoverLoggedScanning) {
+        log(`Hover Scanner status: phase=${phase}, scanner_running=${scanning}`);
+      }
+    }
+    lastHoverLoggedPhase = phase;
+    lastHoverLoggedScanning = scanning;
+    setResult(payload);
+    return payload;
+  }
+
+  async function startHoverScan() {
+    const hoverSettings = readHoverSettings();
+    await saveHoverSettings();
+    const payload = await hoverApiRequest("/start", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ coverage_ratio: HOVER_SCAN_COVERAGE_RATIO, max_points: hoverSettings.max_points })
+    });
+    log(`Hover scan started for ${(HOVER_SCAN_COVERAGE_RATIO * 100).toFixed(0)}% coverage.`);
+    setResult(payload);
+  }
+
+  async function stopHoverScan() {
+    const payload = await hoverApiRequest("/stop", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{}"
+    });
+    log("Hover scan stop requested.");
+    setResult(payload);
+  }
+
+  function startHoverPolling() {
+    if (hoverPollTimer !== null) {
+      window.clearInterval(hoverPollTimer);
+    }
+    hoverPollTimer = window.setInterval(function () {
+      refreshHoverStatus({ silentIdle: true }).catch(function (error) {
+        log(`Hover Scanner status poll failed: ${String(error)}`, true);
+      });
+    }, 2000);
+  }
+
+  async function refreshScreenScribeStatus() {
+    const payload = await screenScribeApiRequest("/status");
+    const result = payload.result || {};
+    const phase = result.current_status && result.current_status.phase ? result.current_status.phase : "unknown";
+    const running = Boolean(result.running);
+    if (phase !== lastScreenScribeLoggedPhase) {
+      if (phase !== "idle" || running) {
+        log(`Screen Scribe status: phase=${phase}, running=${running}`);
+      }
+      lastScreenScribeLoggedPhase = phase;
+    }
+    elements.runWorkflow.disabled = running || !elements.templateOverride.value.trim();
+    elements.stopWorkflow.disabled = !running;
+    setResult(payload);
+    if (running) {
+      setRunBanner(true, `Automation is running: ${phase}.`);
+    } else {
+      setRunBanner(false);
+    }
+    return payload;
+  }
+
+  function startScreenScribePolling() {
+    if (screenScribePollTimer !== null) {
+      window.clearInterval(screenScribePollTimer);
+    }
+    screenScribePollTimer = window.setInterval(function () {
+      refreshScreenScribeStatus().catch(function (error) {
+        log(`Screen Scribe status poll failed: ${String(error)}`, true);
+      });
+    }, 2000);
   }
 
   function createRunToken() {
@@ -239,7 +373,6 @@
       }
       const payload = await response.json();
       applySettings(payload || DEFAULTS);
-      log("Loaded settings from the KVM.");
     } catch (error) {
       applySettings(DEFAULTS);
       log(`Failed to load settings from the KVM: ${String(error)}`, true);
@@ -261,7 +394,7 @@
   }
 
   async function delayBeforeCapture() {
-    setActionButtonsDisabled(true);
+    setScreenScribeControlsDisabled(true);
     setRunBanner(true, "Template capture is waiting 5s for you to position the target screen.");
     try {
       for (let remaining = EXECUTION_LEAD_TIME_MS / 1000; remaining > 0; remaining -= 1) {
@@ -271,7 +404,7 @@
         await sleep(1000);
       }
     } finally {
-      setActionButtonsDisabled(false);
+      setScreenScribeControlsDisabled(false);
       setRunBanner(false);
     }
   }
@@ -337,7 +470,7 @@
       "",
       "Snapshot facts:",
       `- mime_type: ${snapshot.mimeType}`,
-      `- preferred_mode: ${preferredMode === "auto" ? "auto" : preferredMode}`
+      "- preferred_mode: append_here"
     ].join("\n");
   }
 
@@ -476,7 +609,7 @@
         messages: [{
           role: "user",
           content: [
-            { type: "text", text: buildPrompt(snapshot, settings.preferredMode) },
+            { type: "text", text: buildPrompt(snapshot, "append_here") },
             { type: "image_url", image_url: { url: snapshot.dataUrl } }
           ]
         }]
@@ -718,7 +851,6 @@
     const snapshot = await getSnapshot();
     const analysis = await analyzeSnapshot(snapshot, settings);
     elements.templateOverride.value = analysis.generated_template || "";
-    elements.generatedTemplate.value = analysis.generated_template || "";
     syncTemplateState();
     return {
       kvmdSession,
@@ -741,25 +873,12 @@
 
   function buildPlan(analysis, settings, templateText) {
     const text = (templateText || analysis.generated_template || "").slice(0, settings.maxChars);
-    const confidence = Number(analysis.confidence || 0);
     if (!text) {
-      return { dryRun: false, confidence, actions: [{ action: "no_op", parameters: { reason: "empty_template" } }], warnings: ["Template text was empty."] };
+      return { dryRun: false, actions: [{ action: "no_op", parameters: { reason: "empty_template" } }], warnings: ["Template text was empty."] };
     }
-    if (confidence < settings.confidenceThreshold) {
-      return { dryRun: false, confidence, actions: [{ action: "no_op", parameters: { reason: "low_confidence" } }], warnings: (analysis.warnings || []).concat(["Confidence below threshold."]) };
-    }
-
-    const actions = [];
-    const mode = normalizeInsertionMode(analysis.insertion_strategy.mode, settings.preferredMode);
-    if (mode === "new_file_then_type") actions.push({ action: "open_new_file", parameters: {} });
-    else if (mode === "move_to_blank_area_then_type") actions.push({ action: "move_to_blank_area", parameters: {} });
-    else if (mode === "replace_selection") actions.push({ action: "replace_selection", parameters: { text } });
-    if (mode !== "replace_selection") actions.push({ action: "type_template", parameters: { text } });
     return {
       dryRun: false,
-      confidence,
-      suggestedFilename: settings.suggestedFilename || analysis.suggested_filename || "",
-      actions,
+      actions: [{ action: "type_template", parameters: { text } }],
       warnings: analysis.warnings || []
     };
   }
@@ -793,38 +912,6 @@
     });
   }
 
-  function splitLineIntoPrintCalls(line, maxChars) {
-    if (!line) {
-      return [];
-    }
-    const text = String(line);
-    const segments = [];
-    const tokens = text.match(/\s+|[A-Za-z0-9_]+|[^A-Za-z0-9_\s]+/g) || [text];
-    let buffer = "";
-
-    for (const token of tokens) {
-      if (buffer && (buffer.length + token.length) > maxChars) {
-        segments.push(buffer);
-        buffer = "";
-      }
-      if (token.length > maxChars) {
-        if (buffer) {
-          segments.push(buffer);
-          buffer = "";
-        }
-        for (let index = 0; index < token.length; index += maxChars) {
-          segments.push(token.slice(index, index + maxChars));
-        }
-      } else {
-        buffer += token;
-      }
-    }
-    if (buffer) {
-      segments.push(buffer);
-    }
-    return segments;
-  }
-
   function printDelaySeconds(settings) {
     const charsPerWord = 5;
     const baseSeconds = 60 / (Math.max(1, settings.wordsPerMinute) * charsPerWord);
@@ -833,18 +920,16 @@
   }
 
   async function typeLine(line, settings, lineIndex) {
-    const segments = splitLineIntoPrintCalls(line, MAX_PRINT_CHUNK_CHARS);
-    if (!segments.length) {
+    const text = String(line || "");
+    if (!text.length) {
       log(`Typing blank line ${lineIndex + 1}.`);
+      return;
     }
-    for (let chunkIndex = 0; chunkIndex < segments.length; chunkIndex += 1) {
+    const delayMs = Math.round(printDelaySeconds(settings) * 1000);
+    log(`Typing line ${lineIndex + 1}: ${JSON.stringify(text)}`);
+    for (let index = 0; index < text.length; index += 1) {
       ensureNotStopped();
-      const chunk = segments[chunkIndex];
-      const visibleChars = chunk.replace(/\s+/g, "").length;
-      const delaySeconds = Math.max(printDelaySeconds(settings), visibleChars * printDelaySeconds(settings));
-      const delayMs = Math.round(delaySeconds * 1000);
-      log(`Typing line ${lineIndex + 1}, print ${chunkIndex + 1}/${segments.length}, sleep ${delayMs}ms: ${JSON.stringify(chunk)}`);
-      await printChunk(chunk, settings);
+      await printChunk(text[index], settings);
       await sleep(delayMs);
     }
   }
@@ -881,19 +966,8 @@
       ensureNotStopped();
       const step = plan.actions[index];
       log(`Executing action ${index + 1}/${plan.actions.length}: ${step.action}`);
-      if (step.action === "open_new_file") {
-        await sendShortcut(["ControlLeft", "KeyN"]);
-      } else if (step.action === "move_to_blank_area") {
-        await sendShortcut(["ControlLeft", "End"]);
-        await sendKeySequence(["Enter", "Enter"], settings);
-      } else if (step.action === "type_template" || step.action === "replace_selection") {
+      if (step.action === "type_template" || step.action === "replace_selection") {
         await typeText(step.parameters.text, settings);
-      } else if (step.action === "save_file") {
-        await sendShortcut(["ControlLeft", "KeyS"]);
-        if (step.parameters.filename) {
-          await typeText(step.parameters.filename, settings);
-          await sendKeySequence(["Enter"], settings);
-        }
       } else if (step.action === "no_op") {
         log(`No-op reason: ${step.parameters.reason || "unknown"}`);
       } else {
@@ -907,9 +981,32 @@
     }
   }
 
-  function extractLoopText(plan) {
-    const action = plan.actions.find((step) => step.parameters && typeof step.parameters.text === "string");
-    return action ? action.parameters.text : "";
+  async function saveCurrentFile(settings) {
+    log("Saving with Ctrl+S.");
+    await sendShortcut(["ControlLeft", "KeyS"]);
+    await sleep(settings.postActionDelayMs);
+  }
+
+  async function clearEditorForNextCycle(settings) {
+    log("Clearing editor with Ctrl+A and Delete.");
+    await sendShortcut(["ControlLeft", "KeyA"]);
+    await sleep(settings.postActionDelayMs);
+    await sendKeySequence(["Delete"], settings);
+    await sleep(settings.postActionDelayMs);
+    await saveCurrentFile(settings);
+  }
+
+  async function waitForHoverScanCompletion() {
+    while (true) {
+      ensureNotStopped();
+      const payload = await refreshHoverStatus({ silentIdle: true });
+      const result = payload.result || {};
+      const phase = result.current_status && result.current_status.phase ? result.current_status.phase : "unknown";
+      if (!result.scanning && (phase === "idle" || phase === "error")) {
+        return payload;
+      }
+      await sleep(2000);
+    }
   }
 
   function buildVisibleExcerpt(lines) {
@@ -1008,28 +1105,25 @@
     const settings = readSettings();
     const templateOverride = settings.templateOverride.trim();
     if (!templateOverride) {
-      throw new Error("Generate or paste template content first. Run is disabled until Template Override has text.");
+      throw new Error("Template Override is required. Browser-side screen capture/generation has been disabled.");
     }
-    const kvmdSession = await testKvmdSession();
     const analysis = {
       detected_language: "template_override",
       confidence: 1,
       inferred_file_type: "manual",
       coding_style_notes: [],
       visible_context_summary: "Template override supplied from the admin page.",
-      suggested_filename: settings.suggestedFilename || "",
+      suggested_filename: "",
       generation_rationale: "Used the manually supplied template override.",
       generated_template: templateOverride,
-      insertion_strategy: { mode: normalizeInsertionMode("", settings.preferredMode), preferred_actions: ["open_new_file", "type_template"] },
+      insertion_strategy: { mode: "append_here", preferred_actions: ["type_template"] },
       optional_follow_up_actions: [],
       warnings: []
     };
     const plan = buildPlan(analysis, settings, templateOverride);
-    const previewAction = plan.actions.find((action) => action.parameters && action.parameters.text);
-    elements.generatedTemplate.value = previewAction ? previewAction.parameters.text : (analysis.generated_template || "");
     return {
       settings,
-      kvmdSession,
+      kvmdSession: null,
       snapshot: null,
       analysis,
       plan
@@ -1037,135 +1131,78 @@
   }
 
   async function runWorkflow() {
-    elements.statusLog.textContent = "";
-    elements.resultJson.textContent = "";
-    elements.generatedTemplate.value = "";
-    const data = await gatherWorkflowData();
-    log(`Detected language: ${data.analysis.detected_language}`);
-    log(`Confidence: ${Number(data.analysis.confidence || 0).toFixed(2)}`);
-    const lockToken = acquireRunLock();
-    activeRunToken = lockToken;
-    clearStopRequest();
-    setActionButtonsDisabled(true);
-    elements.stopWorkflow.disabled = false;
-    setRunBanner(true, "Screen Scribe is preparing to type.");
-    try {
-      await delayBeforeExecution(lockToken);
-      refreshRunLock(lockToken);
-      setRunBanner(true, "Screen Scribe is typing into the remote host.");
-      await executePlan(data.plan, data.settings);
-    } finally {
-      releaseRunLock(lockToken);
-      activeRunToken = null;
-      setActionButtonsDisabled(false);
-      elements.stopWorkflow.disabled = true;
-      setRunBanner(false);
+    if (workflowActionPending) {
+      return;
     }
-    log("Workflow execution completed.");
-    setResult(data);
-    return data;
+    workflowActionPending = true;
+    await saveAllSettings();
+    try {
+      const payload = await screenScribeApiRequest("/start", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: "{}"
+      });
+      log("Automation started on the KVM backend.");
+      setResult(payload);
+      await refreshScreenScribeStatus();
+    } finally {
+      workflowActionPending = false;
+    }
   }
 
-  elements.saveSettings.addEventListener("click", async function () {
-    try {
-      await saveSettings();
-    } catch (error) {
-      log(String(error), true);
-      setResult({ error: String(error) });
-    }
-  });
-  elements.loadSettings.addEventListener("click", async function () {
-    await loadSettings();
-  });
-  elements.testKvmd.addEventListener("click", async function () {
-    try {
-      elements.statusLog.textContent = "";
-      const payload = await testKvmdSession();
-      log("KVMD session check succeeded.");
-      setResult(payload);
-    } catch (error) {
-      log(String(error), true);
-      setResult({ error: String(error) });
-    }
-  });
-  elements.testOpenAi.addEventListener("click", async function () {
-    try {
-      elements.statusLog.textContent = "";
-      const payload = await testOpenAiApi(readSettings());
-      log("OpenAI preflight succeeded.");
-      setResult(payload);
-    } catch (error) {
-      log(String(error), true);
-      setResult({ error: String(error) });
-    }
-  });
-  elements.captureOnly.addEventListener("click", async function () {
-    try {
-      elements.statusLog.textContent = "";
-      const snapshot = await getSnapshot();
-      log(`Snapshot captured (${snapshot.mimeType}).`);
-      setResult({ mimeType: snapshot.mimeType, bytes: snapshot.blob.size });
-    } catch (error) {
-      log(String(error), true);
-      setResult({ error: String(error) });
-    }
-  });
-  elements.analyzeOnly.addEventListener("click", async function () {
-    try {
-      elements.statusLog.textContent = "";
-      const template = elements.templateOverride.value.trim();
-      if (!template) {
-        throw new Error("Template Override is empty. Generate content or paste it first.");
-      }
-      elements.generatedTemplate.value = template;
-      syncTemplateState();
-      log("Current template copied to Preview.");
-      setResult({ templateLength: template.length, previewReady: true });
-    } catch (error) {
-      log(String(error), true);
-      setResult({ error: String(error) });
-    }
-  });
-  elements.generateTemplate.addEventListener("click", async function () {
-    try {
-      elements.statusLog.textContent = "";
-      const payload = await generateTemplateFromCurrentScreen();
-      log("Generated template from the current screen and filled Template Override.");
-      setResult(payload);
-    } catch (error) {
-      log(String(error), true);
-      setResult({ error: String(error) });
-    }
-  });
   elements.runWorkflow.addEventListener("click", async function () {
     try {
       await runWorkflow();
     } catch (error) {
-      setActionButtonsDisabled(false);
+      setScreenScribeControlsDisabled(false);
       log(String(error), true);
       setResult({ error: String(error) });
     }
   });
+  elements.saveAllSettings.addEventListener("click", function () {
+    saveAllSettings().catch((error) => {
+      log(String(error), true);
+      setResult({ error: String(error) });
+    });
+  });
   elements.stopWorkflow.addEventListener("click", function () {
-    const current = readRunLock();
-    if (!activeRunToken && current) {
-      localStorage.removeItem(RUN_LOCK_KEY);
-      localStorage.removeItem(STOP_KEY);
-      setRunBanner(false);
-      setActionButtonsDisabled(false);
-      log("Cleared a stale Screen Scribe run lock from browser storage.");
+    if (workflowActionPending) {
       return;
     }
-    requestStop();
-    setRunBanner(true, "Stop requested. Screen Scribe will halt safely.");
-    log("Stop requested. Waiting for the active step to stop.");
+    workflowActionPending = true;
+    screenScribeApiRequest("/stop", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: "{}"
+    }).then(function (payload) {
+      log("Stop requested. Waiting for the backend worker to halt.");
+      setResult(payload);
+    }).catch(function (error) {
+      log(String(error), true);
+      setResult({ error: String(error) });
+    }).finally(function () {
+      workflowActionPending = false;
+    });
   });
   elements.templateOverride.addEventListener("input", syncTemplateState);
 
   loadSettings();
-  clearStopRequest();
+  loadHoverSettings().catch((error) => {
+    log(String(error), true);
+    setResult({ error: String(error) });
+  });
   syncTemplateState();
   elements.stopWorkflow.disabled = true;
   setRunBanner(false);
-  log("Screen Scribe admin page loaded.");
+  refreshScreenScribeStatus().catch((error) => {
+    log(String(error), true);
+    setResult({ error: String(error) });
+  });
+  startScreenScribePolling();
+  refreshHoverStatus({ silentIdle: true }).catch((error) => {
+    log(String(error), true);
+    setResult({ error: String(error) });
+  });
+  startHoverPolling();
+  log("Console ready.");
 })();

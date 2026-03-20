@@ -10,6 +10,7 @@ from pathlib import Path
 
 from .ai_planner import AIPlanner
 from .config import ScreenScribeSettings
+from .control_server import main as control_server_main
 from .editor_controller import EditorController
 from .kvmd_client import ScreenScribeKVMDClient
 from .models import SnapshotResult
@@ -48,6 +49,7 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(prog="screen-scribe")
     parser.add_argument("--debug", action="store_true")
     subparsers = parser.add_subparsers(dest="command", required=True)
+    subparsers.add_parser("control-server")
     for command in ("smoke-test", "capture", "analyze", "plan", "run"):
         command_parser = subparsers.add_parser(command)
         command_parser.add_argument("--dry-run", action="store_true")
@@ -92,6 +94,8 @@ def _load_or_capture_snapshot(runner: WorkflowRunner, snapshot_path: Path | None
 def main() -> int:
     args = parse_args()
     logging.basicConfig(level=logging.DEBUG if args.debug else logging.INFO)
+    if args.command == "control-server":
+        return control_server_main()
     settings = ScreenScribeSettings.from_env()
     if args.max_chars is not None:
         settings.screen_scribe_max_chars_per_run = args.max_chars
